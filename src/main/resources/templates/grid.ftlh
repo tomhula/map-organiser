@@ -36,7 +36,6 @@
         .center { grid-area: 2 / 1 / 3 / 2; }
         .bottom { grid-area: 3 / 1 / 4 / 2; }
         .right { grid-area: 2 / 2 / 3 / 3; }
-        .total-bottom { grid-area:  4 / 1 / 5 / 3; }
 
         .qr-code
         {
@@ -56,16 +55,6 @@
             font-size: 30px;
             
             margin-bottom: 5px;
-        }
-
-        .map-name
-        {
-            font-size: 15px;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            
-            margin-top: 15px;
         }
 
         .meta
@@ -89,9 +78,6 @@
             </div>
             <div class="center">
                 <img class="qr-code" src="${gridEvent.qrCodeUrl}" alt="QR Code">
-            </div>
-            <div class="total-bottom">
-                <p class="map-name">${gridEvent.map!"Neznámá mapa"}</p>
             </div>
             <div class="bottom">
                 <p>${gridEvent.date}</p>
