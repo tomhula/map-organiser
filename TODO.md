@@ -1,0 +1,3 @@
+- Fix map index not repeating map names (HashMap),. If two events have the same map, only one ends up in the map index
+- Sort events by date
+- In events.html make the qr code clickable, so it redirects to the event site. This will not affect the print, but will make it easier, when working with the file in browser
