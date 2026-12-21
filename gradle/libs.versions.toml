@@ -6,6 +6,7 @@ qrcode-kotlin = "4.5.0"
 gson = "2.15.0"
 freemarker = "2.3.35"
 orisclient = "0.0.1"
+clikt = "5.1.0"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
@@ -18,3 +19,4 @@ ktor-client-java = { module = "io.ktor:ktor-client-java", version.ref = "ktor" }
 ktor-client-content-negotiation = { module = "io.ktor:ktor-client-content-negotiation", version.ref = "ktor" }
 ktor-serialization-kotlinx-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktor" }
 orisclient-jvm = { module = "io.github.tomhula:orisclient-jvm", version.ref = "orisclient" }
+clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }

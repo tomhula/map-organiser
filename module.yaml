@@ -5,6 +5,7 @@ description: |
   from the ORIS system (Czech Orienteering Federation Information System).
 
 dependencies:
+  - $libs.clikt
   - $libs.kotlinx.coroutines.core
   - $libs.kotlinx.datetime
   - $kotlin.serialization.json

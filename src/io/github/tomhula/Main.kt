@@ -1,5 +1,11 @@
 package io.github.tomhula
 
+import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.main
+import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.options.convert
+import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.option
 import freemarker.template.Configuration
 import freemarker.template.TemplateExceptionHandler
 import io.github.tomhula.orisclient.Oris
@@ -62,48 +68,84 @@ private val dateFormat = LocalDate.Format {
     year()
 }
 
-private val mapycomHttpClient = HttpClient(Java) {
-    defaultRequest {
-        header(HttpHeaders.UserAgent, "https://github.com/tomhula/map-organiser")
-        parameters {
-            append("lang", "cs")
+private val mapycomHttpClient by lazy {
+    HttpClient(Java) {
+        defaultRequest {
+            header(HttpHeaders.UserAgent, "https://github.com/tomhula/map-organiser")
+            parameters {
+                append("lang", "cs")
+            }
+            header("X-Mapy-Api-Key", System.getenv("MAPYCOM_API_KEY") ?: error("MAPYCOM_API_KEY is not set"))
         }
-        header("X-Mapy-Api-Key", System.getenv("MAPYCOM_API_KEY") ?: error("MAPYCOM_API_KEY is not set"))
-    }
-    install(ContentNegotiation) {
-        json(Json {
-            ignoreUnknownKeys = true
-            explicitNulls = false
-        })
+        install(ContentNegotiation) {
+            json(Json {
+                ignoreUnknownKeys = true
+                explicitNulls = false
+            })
+        }
     }
 }
 
 /** Czech collator for string comparison according to Czech locale rules. */
 private val czechCollator: Collator = Collator.getInstance(Locale.of("cs", "CZ"))
 
-fun main(args: Array<String>) = runBlocking {
-    println("Geocoding by Mapy.com — Map data © Seznam.cz a.s. and others (https://api.mapy.com/copyright)")
+private class MapOrganiserCommand : CliktCommand(name = "map-organiser") {
+    private val registrationNumber by argument(
+        name = "registration_number",
+        help = "Your ORIS registration number",
+    )
 
-    val userRegNum = args.getOrNull(0) ?: throw RuntimeException("User registration number must be provided")
-    val eventGridOutputPath = args.getOrNull(1) ?: "event_grid.html"
-    val regionIndexOutputPath = args.getOrNull(2) ?: "region_index.html"
-    val mapIndexOutputPath = args.getOrNull(3) ?: "map_index.html"
+    private val eventGridOutputPath by option(
+        "--event-grid",
+        help = "Path to the event grid HTML file",
+    ).default("event_grid.html")
 
-    val numberedEvents = loadNumberedEvents(userRegNum)
+    private val regionIndexOutputPath by option(
+        "--region-index",
+        help = "Path to the region index HTML file",
+    ).default("region_index.html")
 
-    generateEventGrid(numberedEvents, eventGridOutputPath)
-    generateMapIndex(numberedEvents, mapIndexOutputPath)
-    generateRegionIndex(numberedEvents, regionIndexOutputPath)
+    private val mapIndexOutputPath by option(
+        "--map-index",
+        help = "Path to the map index HTML file",
+    ).default("map_index.html")
+
+    private val fromDate by option(
+        "--from-date",
+        help = "Ignore events before this date (YYYY-MM-DD); numbering includes all events",
+    ).convert { value ->
+        runCatching { LocalDate.parse(value) }.getOrElse {
+            fail("Invalid date '$value'. Expected format: YYYY-MM-DD.")
+        }
+    }
+
+    override fun run() = runBlocking {
+        val numberedEvents = loadNumberedEvents(registrationNumber, fromDate)
+
+        generateEventGrid(numberedEvents, eventGridOutputPath)
+        generateMapIndex(numberedEvents, mapIndexOutputPath)
+        generateRegionIndex(numberedEvents, regionIndexOutputPath)
+    }
 }
 
-private suspend fun loadNumberedEvents(userRegNum: String): List<NumberedEvent> {
+fun main(args: Array<String>) {
+    println("Geocoding by Mapy.com — Map data © Seznam.cz a.s. and others (https://api.mapy.com/copyright)")
+    MapOrganiserCommand().main(args)
+}
+
+private suspend fun loadNumberedEvents(userRegNum: String, fromDate: LocalDate?): List<NumberedEvent> {
     println("Downloading events of user $userRegNum...")
 
-    val events = getUserEvents(userRegNum)
+    val numberedEvents = getUserEvents(userRegNum)
         .filterNot { it.discipline?.id == CUPS_AND_RANKING_DISCIPLINE_ID }
         .sortedBy { it.date }
+        .mapIndexed { index, event -> NumberedEvent(index + 1, event) }
 
-    return events.mapIndexed { index, event -> NumberedEvent(index + 1, event) }
+    return numberedEvents.filter { numberedEvent ->
+        val date = numberedEvent.event.date
+        val cutoff = fromDate
+        cutoff == null || date == null || date >= cutoff
+    }
 }
 
 private suspend fun getUserEvents(userRegNum: String): List<Event> {

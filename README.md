@@ -13,28 +13,35 @@ Set the required `MAPYCOM_API_KEY` environment variable to your [Mapy.com API ke
 
 ```bash
 export MAPYCOM_API_KEY="your-api-key"
-java -jar map-organiser-1.0-SNAPSHOT.jar <registration_number> [event_grid_output] [region_index_output] [map_index_output]
+java -jar map-organiser-1.0-SNAPSHOT.jar [options] <registration_number>
 ```
 
-### Parameters
+### Arguments and options
 
 - `registration_number` (required): Your ORIS registration number
-- `event_grid_output` (optional): Path to the event grid HTML file (default: `event_grid.html`)
-- `region_index_output` (optional): Path to the region index HTML file (default: `region_index.html`)
-- `map_index_output` (optional): Path to the map index HTML file (default: `map_index.html`)
+- `--event-grid <file>` (optional): Path to the event grid HTML file (default: `event_grid.html`)
+- `--region-index <file>` (optional): Path to the region index HTML file (default: `region_index.html`)
+- `--map-index <file>` (optional): Path to the map index HTML file (default: `map_index.html`)
+- `--from-date <YYYY-MM-DD>` (optional): Ignore all events before the specified date. Numbering is assigned before filtering, so retained events keep the numbers they would have if all events were included.
 
 ### Example
 
 ```bash
 export MAPYCOM_API_KEY="your-api-key"
-java -jar map-organiser-1.0-SNAPSHOT.jar ABC1234 my_grid.html my_regions.html my_maps.html
+java -jar map-organiser-1.0-SNAPSHOT.jar \
+  --event-grid my_grid.html \
+  --region-index my_regions.html \
+  --map-index my_maps.html \
+  --from-date 2025-01-01 \
+  ABC1234
 ```
 
 This will:
 1. Fetch all events for the user with registration number ABC1234 from ORIS
-2. Generate an HTML event grid with event information and QR codes
-3. Generate a region index and a map index
-4. Save the results to `my_grid.html`, `my_regions.html`, and `my_maps.html`
+2. Ignore events from before 1 January 2025 while preserving numbering based on all events
+3. Generate an HTML event grid with event information and QR codes
+4. Generate a region index and a map index
+5. Save the results to `my_grid.html`, `my_regions.html`, and `my_maps.html`
 
 ## Output
 
