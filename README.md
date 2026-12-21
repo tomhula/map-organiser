@@ -9,43 +9,48 @@ A tool for orienteering athletes to generate an HTML grid of their events from t
 
 ## Usage
 
-Run the application with the following command:
+Set the required `MAPYCOM_API_KEY` environment variable to your [Mapy.com API key](https://developer.mapy.com/rest-api-mapy-cz/api-key/), then run the application:
 
 ```bash
-java -jar map-organiser-1.0-SNAPSHOT.jar <registration_number> [output_file]
+export MAPYCOM_API_KEY="your-api-key"
+java -jar map-organiser-1.0-SNAPSHOT.jar <registration_number> [event_grid_output] [region_index_output] [map_index_output]
 ```
 
 ### Parameters
 
 - `registration_number` (required): Your ORIS registration number
-- `output_file` (optional): Path to the output HTML file (default: `event_grid.html`)
+- `event_grid_output` (optional): Path to the event grid HTML file (default: `event_grid.html`)
+- `region_index_output` (optional): Path to the region index HTML file (default: `region_index.html`)
+- `map_index_output` (optional): Path to the map index HTML file (default: `map_index.html`)
 
 ### Example
 
 ```bash
-java -jar map-organiser-1.0-SNAPSHOT.jar ABC1234 my_events.html
+export MAPYCOM_API_KEY="your-api-key"
+java -jar map-organiser-1.0-SNAPSHOT.jar ABC1234 my_grid.html my_regions.html my_maps.html
 ```
 
 This will:
 1. Fetch all events for the user with registration number ABC1234 from ORIS
-2. Generate an HTML grid with event information and QR codes
-3. Save the result to `my_events.html`
+2. Generate an HTML event grid with event information and QR codes
+3. Generate a region index and a map index
+4. Save the results to `my_grid.html`, `my_regions.html`, and `my_maps.html`
 
 ## Output
 
-The generated HTML file contains a grid with the following information for each event:
-- Event number
-- QR code linking to the event page on ORIS
-- Map name
-- Event date
-- Event name
-- Event location
+The application generates three HTML files:
+
+- **Event grid** (`event_grid.html` by default): one cell per event with the event number, date, name, place, and a QR code linking to the ORIS event page
+- **Region index** (`region_index.html` by default): events grouped by region and place, with clickable event numbers
+- **Map index** (`map_index.html` by default): events grouped by map, with clickable event numbers
 
 ## Data sources and attribution
 
-This tool uses [Nominatim](https://nominatim.org/) for geocoding (reverse-geocoding event locations and searching for place names), which is powered by [OpenStreetMap](https://www.openstreetmap.org/) data.
+This tool uses the [Mapy.com REST API](https://developer.mapy.com/rest-api-mapy-cz/) for geocoding (reverse-geocoding event coordinates and geocoding place names).
 
-Map data © OpenStreetMap contributors. The data is available under the [Open Database License](https://opendatacommons.org/licenses/odbl/) and is retrieved from <https://www.openstreetmap.org/copyright>.
+[![Mapy.com](https://api.mapy.com/img/api/logo.svg)](https://mapy.com/)
+
+Map data © [Seznam.cz a.s. and others](https://api.mapy.com/copyright).
 
 ## License
 
