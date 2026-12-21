@@ -87,6 +87,7 @@ fun main(args: Array<String>) = runBlocking {
     val events = getUserEvents(userRegNum)
         // Discipline id 10 = "Cups and ranking" (Žebříčky). Cups and ranking disciplines are not races and do not have a map.
         .filterNot { event -> event.discipline?.id == 10 }
+        .sortedBy { event -> event.date }
     val numberedEvents = numberEvents(events)
 
     generateEventGrid(numberedEvents, eventGridOutputPath)
