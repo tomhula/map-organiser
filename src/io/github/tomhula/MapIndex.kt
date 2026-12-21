@@ -7,6 +7,6 @@ data class MapIndex(
 
 /** A map together with all events that have been run on it. */
 data class MapIndexEntry(
-    val map: String,
+    val map: String?,
     val events: List<NumberedEvent>,
 )

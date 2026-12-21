@@ -14,12 +14,12 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.http.HttpHeaders
+import io.ktor.http.parameters
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.datetime.LocalDate
@@ -33,7 +33,6 @@ import java.io.StringWriter
 import java.text.Collator
 import java.util.Locale
 import kotlin.io.encoding.Base64
-import kotlin.time.Duration.Companion.seconds
 
 
 val oris: Oris = OrisImpl()
@@ -51,9 +50,13 @@ val dateFormat = LocalDate.Format {
     char('.')
     year()
 }
-val nominatimHttpClient = HttpClient(Java) {
+val mapycomHttpClient = HttpClient(Java) {
     defaultRequest {
         header(HttpHeaders.UserAgent, "https://github.com/tomhula/map-organiser")
+        parameters {
+            append("lang", "cs")
+        }
+        header("X-Mapy-Api-Key", System.getenv("MAPYCOM_API_KEY") ?: error("MAPYCOM_API_KEY is not set"))
     }
     install(ContentNegotiation) {
         json(Json {
@@ -63,24 +66,13 @@ val nominatimHttpClient = HttpClient(Java) {
     }
 }
 
-/** String used to determine if an address is Prague. */
-const val OPENSTREETMAP_PRAGUE_NAME = "Hlavní město Praha"
-const val UNKNOWN_PLACE = "~Neznámé místo"
-const val UNKNOWN_REGION = "~Neznámá oblast"
-const val UNKNOWN_MAP = "~Neznámá mapa"
-
 /** Base URL of the event page on the ORIS web application. */
 const val EVENT_PAGE_URL_PREFIX = "https://oris.ceskyorientak.cz/Zavod?id="
-
-/** Attribution required by the OpenStreetMap licence when geocoding via Nominatim. */
-const val OPENSTREETMAP_ATTRIBUTION =
-    "The tool uses OpenStreetMap data. Map data © OpenStreetMap contributors — available under the Open Database License: https://www.openstreetmap.org/copyright"
 
 // Czech collator for string comparison according to Czech locale rules
 val czechCollator: Collator = Collator.getInstance(Locale.of("cs", "CZ"))
 
 fun main(args: Array<String>) = runBlocking {
-    println(OPENSTREETMAP_ATTRIBUTION)
     val userRegNum = args.getOrNull(0) ?: throw RuntimeException("User registration number must be provided")
     val eventGridOutputPath = args.getOrNull(1) ?: "event_grid.html"
     val regionIndexOutputPath = args.getOrNull(2) ?: "region_index.html"
@@ -124,12 +116,7 @@ private suspend fun generateRegionIndex(numberedEvents: List<NumberedEvent>, out
     val events = numberedEvents.map { it.event }
 
     val addressedEvents = numberedEvents.map { numberedEvent ->
-        // No running in parallel and with a 1-second delay because of the Nominatim policy:
-        // https://operations.osmfoundation.org/policies/nominatim/
-        delay(1.seconds)
-        AddressedEvent(numberedEvent, numberedEvent.event.getAddress(events)).also {
-            println("${it.numberedEvent.number}\n${it.address}")
-        }
+        AddressedEvent(numberedEvent, numberedEvent.event.getAddress(events))
     }
 
     val regionIndex = buildRegionIndex(addressedEvents, events)
@@ -143,7 +130,7 @@ private suspend fun generateRegionIndex(numberedEvents: List<NumberedEvent>, out
 private fun buildMapIndex(numberedEvents: List<NumberedEvent>): MapIndex
 {
     val entries = numberedEvents
-        .groupBy { numberedEvent -> numberedEvent.event.map ?: UNKNOWN_MAP }
+        .groupBy { numberedEvent -> numberedEvent.event.map }
         .map { (map, events) ->
             MapIndexEntry(
                 map = map,
@@ -158,7 +145,7 @@ private fun buildMapIndex(numberedEvents: List<NumberedEvent>): MapIndex
 private fun buildRegionIndex(addressedEvents: List<AddressedEvent>, events: List<Event>): RegionIndex
 {
     val sections = addressedEvents
-        .groupBy { addressedEvent -> addressedEvent.address?.determineRegion() }
+        .groupBy { addressedEvent -> addressedEvent.address?.region }
         .map { (region, eventsInRegion) ->
             val places = eventsInRegion
                 .groupBy { addressedEvent ->
@@ -166,7 +153,7 @@ private fun buildRegionIndex(addressedEvents: List<AddressedEvent>, events: List
                 }
                 .map { (place, eventsInPlace) ->
                     RegionPlaceEntry(
-                        place = place ?: UNKNOWN_PLACE,
+                        place = place,
                         events = eventsInPlace
                             .map { addressedEvent -> addressedEvent.numberedEvent }
                             .sortedBy { numberedEvent -> numberedEvent.number },
@@ -175,7 +162,7 @@ private fun buildRegionIndex(addressedEvents: List<AddressedEvent>, events: List
                 .sortedBy { place -> place.place.let { czechCollator.getCollationKey(it) } }
 
             RegionSection(
-                region = region ?: UNKNOWN_REGION,
+                region = region,
                 places = places,
             )
         }
@@ -208,7 +195,7 @@ private fun numberEvents(events: List<Event>): List<NumberedEvent>
     return events.mapIndexed { index, event -> NumberedEvent(index + 1, event) }
 }
 
-private fun Event.determinePlaceName(address: NominatimPlace.Address?, events: List<Event>): String?
+private fun Event.determinePlaceName(address: Address?, events: List<Event>): String?
 {
     if (place != null)
         return place
@@ -219,16 +206,7 @@ private fun Event.determinePlaceName(address: NominatimPlace.Address?, events: L
         return parentEvent.place
 
     if (address != null)
-    {
-        if (address.city == OPENSTREETMAP_PRAGUE_NAME)
-            return null
-
-        if (address.village != null)
-            return address.village
-
-        if (address.town != null)
-            return address.town
-    }
+        return address.place
 
     if (parentEvent != null)
         return parentEvent.determinePlaceName(address, events)
@@ -236,47 +214,43 @@ private fun Event.determinePlaceName(address: NominatimPlace.Address?, events: L
     return null
 }
 
-/**
- * Returns the first place for the [query].
- */
-private suspend fun nominatimSearch(query: String): NominatimPlace?
+private suspend fun reverseGeocode(coordinates: Coordinates): MapycomGeoResponse
 {
-    val response = nominatimHttpClient
-        .get("https://nominatim.openstreetmap.org/search") {
-            parameter("format", "json")
-            parameter("q", query)
-            parameter("addressdetails", 1)
-            parameter("limit", 1)
-        }
-        .body<List<NominatimPlace>>()
-
-    return response.firstOrNull()
-}
-
-private suspend fun nominatimReverse(coordinates: Coordinates): NominatimPlace
-{
-    val response = nominatimHttpClient
-        .get("https://nominatim.openstreetmap.org/reverse") {
-            parameter("format", "json")
+    val response = mapycomHttpClient
+        .get("https://api.mapy.com/v1/rgeocode") {
             parameter("lat", coordinates.lat)
             parameter("lon", coordinates.lon)
-            parameter("addressdetails", 1)
+            parameter("limit", 1)
+            header(HttpHeaders.Accept, "application/json")
         }
-        .body<NominatimPlace>()
+        .body<MapycomGeoResponse>()
 
     return response
 }
 
-private suspend fun Event.getAddress(events: List<Event>): NominatimPlace.Address?
+private suspend fun reverseGeocode(place: String): MapycomGeoResponse
+{
+    val response = mapycomHttpClient
+        .get("https://api.mapy.com/v1/geocode") {
+            parameter("query", place)
+            parameter("limit", 1)
+            header(HttpHeaders.Accept, "application/json")
+        }
+        .body<MapycomGeoResponse>()
+
+    return response
+}
+
+private suspend fun Event.getAddress(events: List<Event>): Address?
 {
     val coordinates = getCoordinates()
 
     if (coordinates != null)
-        return nominatimReverse(coordinates).address
+        return reverseGeocode(coordinates).resolveAddress()
 
     if (place != null)
     {
-        val address = nominatimSearch(place!!)?.address
+        val address = reverseGeocode(place!!).resolveAddress()
 
         if (address != null)
             return address
@@ -290,21 +264,24 @@ private suspend fun Event.getAddress(events: List<Event>): NominatimPlace.Addres
     return null
 }
 
-/**
- * Returns municipality if available.
- * If municipality is not available and the address is in Prague, city_district is returned.
- */
-private fun NominatimPlace.Address.determineRegion(): String?
+private fun MapycomGeoResponse.resolveAddress(): Address?
 {
-    if (district != null)
-        return district.removePrefix("okres ")
+    val firstItem = items.firstOrNull() ?: return null
+    // okres
+    var region = firstItem.regionalStructure.find { it.type == "regional.region" }?.name ?: return null
 
-    val isPrague = city == OPENSTREETMAP_PRAGUE_NAME
+    if (region == "okres Hlavní město Praha")
+    {
+        // Praha X
+       region = firstItem.regionalStructure.findLast { it.type == "regional.municipality_part" }?.name ?: return null
+    }
 
-    if (isPrague)
-        return city_district?.removePrefix("obvod ")
+    region = region.removePrefix("okres ")
 
-    return null
+    // obec
+    val place = firstItem.regionalStructure.find { it.type == "regional.municipality" }?.name ?: return null
+
+    return Address(region, place)
 }
 
 /** Maximum concurrent HTTP/2 streams to avoid "too many concurrent streams" errors. */

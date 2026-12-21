@@ -71,10 +71,10 @@
 <body>
 <h1>Rejstřík podle oblasti</h1>
 <#list regionIndex.sections as section>
-    <h2>${section.region}</h2>
+    <h2>${section.region!"~Neznámá oblast"}</h2>
     <#list section.places as place>
         <div class="entry">
-            <div class="topic">${place.place}</div>
+            <div class="topic">${place.place!"~Neznámé místo"}</div>
             <div class="pages">
                 <#list place.events as event>
                     <a href="${event.url}" target="_blank">${event.number}</a><#sep>, </#sep>

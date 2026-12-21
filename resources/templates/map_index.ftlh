@@ -67,7 +67,7 @@
 <h1>Rejstřík podle mapy</h1>
 <#list mapIndex.entries as entry>
     <div class="entry">
-        <div class="topic">${entry.map}</div>
+        <div class="topic">${entry.map!"~Neznámá mapa"}</div>
         <div class="pages">
             <#list entry.events as event>
                 <a href="${event.url}" target="_blank">${event.number}</a><#sep>, </#sep>

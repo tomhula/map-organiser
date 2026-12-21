@@ -13,5 +13,10 @@ data class NumberedEvent(
 /** An event together with the address resolved from Nominatim. */
 data class AddressedEvent(
     val numberedEvent: NumberedEvent,
-    val address: NominatimPlace.Address?,
+    val address: Address?,
+)
+
+data class Address(
+    val region: String,
+    val place: String
 )
