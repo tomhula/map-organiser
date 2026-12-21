@@ -47,7 +47,7 @@ val freemarkerConfig = Configuration(Configuration.VERSION_2_3_34).apply {
     logTemplateExceptions = false
     wrapUncheckedExceptions = true
 }
-val dateFormat = LocalDate.Format { 
+val dateFormat = LocalDate.Format {
     day(Padding.NONE)
     char('.')
     monthNumber(Padding.NONE)
@@ -59,12 +59,13 @@ val nominatimHttpClient = HttpClient(Java) {
         header(HttpHeaders.UserAgent, "https://github.com/tomhula/map-organiser")
     }
     install(ContentNegotiation) {
-        json(Json { 
+        json(Json {
             ignoreUnknownKeys = true
             explicitNulls = false
         })
     }
 }
+
 /** String used to determine if an address is Prague. */
 const val OPENSTREETMAP_PRAGUE_NAME = "Hlavní město Praha"
 const val UNKNOWN_PLACE = "~Neznámé místo"
@@ -72,7 +73,7 @@ const val UNKNOWN_REGION = "~Neznámá oblast"
 const val UNKNOWN_MAP = "~Neznámá mapa"
 
 // Czech collator for string comparison according to Czech locale rules
-val czechCollator = Collator.getInstance(Locale.of("cs", "CZ"))
+val czechCollator: Collator = Collator.getInstance(Locale.of("cs", "CZ"))
 
 fun main(args: Array<String>) = runBlocking {
     val userRegNum = args.getOrNull(0) ?: throw RuntimeException("User registration number must be provided")
@@ -86,27 +87,55 @@ fun main(args: Array<String>) = runBlocking {
         .filterNot { event -> event.discipline?.id == 10 }
     val numberedEvents = numberEvents(events)
 
+    generateEventGrid(numberedEvents, eventGridOutputPath)
+    generateMapIndex(events, numberedEvents, mapIndexOutputPath)
+    generateRegionIndex(events, numberedEvents, regionIndexOutputPath)
+}
+
+private fun generateEventGrid(numberedEvents: Map<Event, Int>, outputPath: String)
+{
     println("Generating event grid...")
     val gridHtml = renderGrid(numberedEvents)
-    gridHtml.saveToFile(eventGridOutputPath)
-    println("Event grid of ${numberedEvents.size} events has been generated to $eventGridOutputPath")
+    gridHtml.saveToFile(outputPath)
+    println("Event grid of ${numberedEvents.size} events has been generated to $outputPath")
+}
 
+private fun generateMapIndex(events: List<Event>, numberedEvents: Map<Event, Int>, outputPath: String)
+{
     println("Generating map index...")
-    
+
     val mapIndex = events.associate { event ->
         (event.map ?: UNKNOWN_MAP) to numberedEvents[event]!!
     }.toSortedMap(compareBy { map ->
         map.let { czechCollator.getCollationKey(it) }
     })
-    
+
     val mapIndexHtml = renderMapIndex(mapIndex)
-    mapIndexHtml.saveToFile(mapIndexOutputPath)
-    
-    println("Map index of ${mapIndex.size} maps has been generated to $mapIndexOutputPath")
-    
+    mapIndexHtml.saveToFile(outputPath)
+
+    println("Map index of ${mapIndex.size} maps has been generated to $outputPath")
+}
+
+private suspend fun generateRegionIndex(events: List<Event>, numberedEvents: Map<Event, Int>, outputPath: String)
+{
     println("Generating region index...")
 
     val addressedEvents = events.associateWith { delay(1.seconds); it.getAddress(events) }
+    val sortedRegionIndex = buildRegionIndex(addressedEvents, numberedEvents, events)
+
+    val regionIndexHtml = renderRegionIndex(sortedRegionIndex)
+
+    File(outputPath).writeText(regionIndexHtml)
+
+    println("Region index of ${sortedRegionIndex.size} regions has been generated to $outputPath")
+}
+
+private fun buildRegionIndex(
+    addressedEvents: Map<Event, NominatimPlace.Address?>,
+    numberedEvents: Map<Event, Int>,
+    events: List<Event>
+): Map<String, Map<String, List<Int>>>
+{
     val eventsByRegion = groupEventsByRegion(addressedEvents)
     val eventsByPlaceByRegion = eventsByRegion.mapValues { entry ->
         entry.value.groupBy { it.determinePlaceName(addressedEvents[it], events) }
@@ -120,22 +149,16 @@ fun main(args: Array<String>) = runBlocking {
     val eventNumbersByPlaceByRegionOrdered = eventNumbersByPlaceByRegion.mapValues { regionEntry ->
         regionEntry.value.mapValues { placeEntry ->
             placeEntry.value.sorted()
-        }.toSortedMap(compareBy { place -> 
-            place?.let { czechCollator.getCollationKey(it) } 
+        }.toSortedMap(compareBy { place ->
+            place?.let { czechCollator.getCollationKey(it) }
         })
-    }.toSortedMap(compareBy { region -> 
-        region?.let { czechCollator.getCollationKey(it) } 
+    }.toSortedMap(compareBy { region ->
+        region?.let { czechCollator.getCollationKey(it) }
     })
-    
-    val eventNumbersByPlaceByRegionOrderedNonNull = eventNumbersByPlaceByRegionOrdered.mapValues { regionEntry ->
+
+    return eventNumbersByPlaceByRegionOrdered.mapValues { regionEntry ->
         regionEntry.value.mapKeys { placeEntry -> placeEntry.key ?: UNKNOWN_PLACE }
     }.mapKeys { regionEntry -> regionEntry.key ?: UNKNOWN_REGION }
-
-    val regionIndexHtml = renderRegionIndex(eventNumbersByPlaceByRegionOrderedNonNull)
-    
-    File(regionIndexOutputPath).writeText(regionIndexHtml)
-    
-    println("Region index of ${eventNumbersByPlaceByRegionOrderedNonNull.size} regions has been generated to $regionIndexOutputPath")
 }
 
 private fun String.saveToFile(path: String) = File(path).writeText(this)
@@ -147,7 +170,7 @@ private fun groupEventsByRegion(addressedEvents: Map<Event, NominatimPlace.Addre
         val region = address?.determineRegion()
         event to region
     }
-    
+
     val eventsByRegion = eventsWithRegion.keys.groupBy { event -> eventsWithRegion[event] }
 
     return eventsByRegion
@@ -159,12 +182,13 @@ private fun Event.getCoordinates(): Coordinates?
 {
     val lat = gPSLat?.toFloatOrNull()
     val lon = gPSLon?.toFloatOrNull()
- 
-    if (lat == null || lat == 0f || 
-        lon == null || lon == 0f)
+
+    if (lat == null || lat == 0f ||
+        lon == null || lon == 0f
+    )
         return null
-    
-    return Coordinates(lat, lon)  
+
+    return Coordinates(lat, lon)
 }
 
 private fun numberEvents(events: List<Event>): Map<Event, Int>
@@ -178,24 +202,24 @@ private fun Event.determinePlaceName(address: NominatimPlace.Address?, events: I
 {
     if (place != null)
         return place!!
-    
+
     if (address != null)
     {
         if (address.city == OPENSTREETMAP_PRAGUE_NAME)
             return null
-        
+
         if (address.village != null)
             return address.village
-        
+
         if (address.town != null)
             return address.town
     }
-    
+
     val parentEvent = getParent(events)
-    
+
     if (parentEvent != null)
         return parentEvent.determinePlaceName(address, events)
-    
+
     return null
 }
 
@@ -225,30 +249,30 @@ private suspend fun nominatimReverse(coordinates: Coordinates): NominatimPlace
             parameter("lon", coordinates.lon)
         }
         .body<NominatimPlace>()
-    
+
     return response
 }
 
 private suspend fun Event.getAddress(events: Iterable<Event>): NominatimPlace.Address?
 {
     val coordinates = getCoordinates()
-    
+
     if (coordinates != null)
         return nominatimReverse(coordinates).address
-    
+
     if (place != null)
     {
         val address = nominatimSearch(place!!)?.address
-        
+
         if (address != null)
             return address
     }
-    
+
     val parent = getParent(events)
-    
+
     if (parent != null)
         return parent.getAddress(events)
-    
+
     return null
 }
 
@@ -272,14 +296,12 @@ private fun NominatimPlace.Address.determineRegion(): String?
 
 private suspend fun getUserEvents(userRegNum: String): List<Event>
 {
-    val userId = oris.getUser(userRegNum)?.id
-
-    if (userId == null)
-        throw RuntimeException("User with registration number $userRegNum not found")
+    val userId =
+        oris.getUser(userRegNum)?.id ?: throw RuntimeException("User with registration number $userRegNum not found")
 
     val userEventEntries = oris.getUserEventEntries(userId)
 
-    return coroutineScope { 
+    return coroutineScope {
         val eventsDeferred = userEventEntries.map { userEventEntry ->
             async { oris.getEvent(userEventEntry.eventId) }
         }
@@ -300,7 +322,7 @@ private fun renderRegionIndex(regionIndex: Map<String, Map<String, List<Int>>>):
     val dataModel = mapOf(
         "regionIndex" to regionIndex
     )
-    
+
     val template = freemarkerConfig.getTemplate("region_index.ftlh")
     val writer = StringWriter()
     template.process(dataModel, writer)
@@ -314,7 +336,7 @@ private fun renderMapIndex(mapIndex: Map<String?, Int>): String
     val dataModel = mapOf(
         "mapIndex" to mapIndex
     )
-    
+
     val template = freemarkerConfig.getTemplate("map_index.ftlh")
     val writer = StringWriter()
     template.process(dataModel, writer)
@@ -323,7 +345,6 @@ private fun renderMapIndex(mapIndex: Map<String?, Int>): String
     return result
 }
 
-@OptIn(ExperimentalEncodingApi::class)
 private fun renderGrid(numberedEvents: Map<Event, Int>): String
 {
     val gridEvents = numberedEvents.map { (event, number) ->
@@ -343,7 +364,7 @@ private fun renderGrid(numberedEvents: Map<Event, Int>): String
     val dataModel = mapOf(
         "events" to gridEvents,
     )
-    
+
     val template = freemarkerConfig.getTemplate("grid.ftlh")
     val writer = StringWriter()
     template.process(dataModel, writer)
