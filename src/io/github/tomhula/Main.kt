@@ -22,6 +22,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.format
 import kotlinx.datetime.format.Padding
@@ -34,23 +35,34 @@ import java.text.Collator
 import java.util.Locale
 import kotlin.io.encoding.Base64
 
+/** Base URL of the event page on the ORIS web application. */
+private const val EVENT_PAGE_URL_PREFIX = "https://oris.ceskyorientak.cz/Zavod?id="
 
-val oris: Oris = OrisImpl()
-val freemarkerConfig = Configuration(Configuration.VERSION_2_3_34).apply {
+/** Discipline id 10 = "Cups and ranking" (Žebříčky). These are not races and do not have a map. */
+private const val CUPS_AND_RANKING_DISCIPLINE_ID = 10
+
+/** Maximum concurrent HTTP/2 streams to avoid "too many concurrent streams" errors. */
+private const val MAX_CONCURRENT_STREAMS = 50
+
+private val oris: Oris = OrisImpl()
+
+private val freemarkerConfig = Configuration(Configuration.VERSION_2_3_34).apply {
     setClassLoaderForTemplateLoading(object {}::class.java.classLoader, "templates")
     defaultEncoding = "UTF-8"
     templateExceptionHandler = TemplateExceptionHandler.RETHROW_HANDLER
     logTemplateExceptions = false
     wrapUncheckedExceptions = true
 }
-val dateFormat = LocalDate.Format {
+
+private val dateFormat = LocalDate.Format {
     day(Padding.NONE)
     char('.')
     monthNumber(Padding.NONE)
     char('.')
     year()
 }
-val mapycomHttpClient = HttpClient(Java) {
+
+private val mapycomHttpClient = HttpClient(Java) {
     defaultRequest {
         header(HttpHeaders.UserAgent, "https://github.com/tomhula/map-organiser")
         parameters {
@@ -66,11 +78,8 @@ val mapycomHttpClient = HttpClient(Java) {
     }
 }
 
-/** Base URL of the event page on the ORIS web application. */
-const val EVENT_PAGE_URL_PREFIX = "https://oris.ceskyorientak.cz/Zavod?id="
-
-// Czech collator for string comparison according to Czech locale rules
-val czechCollator: Collator = Collator.getInstance(Locale.of("cs", "CZ"))
+/** Czech collator for string comparison according to Czech locale rules. */
+private val czechCollator: Collator = Collator.getInstance(Locale.of("cs", "CZ"))
 
 fun main(args: Array<String>) = runBlocking {
     val userRegNum = args.getOrNull(0) ?: throw RuntimeException("User registration number must be provided")
@@ -78,145 +87,189 @@ fun main(args: Array<String>) = runBlocking {
     val regionIndexOutputPath = args.getOrNull(2) ?: "region_index.html"
     val mapIndexOutputPath = args.getOrNull(3) ?: "map_index.html"
 
-    println("Downloading events of user $userRegNum...")
-    val events = getUserEvents(userRegNum)
-        // Discipline id 10 = "Cups and ranking" (Žebříčky). Cups and ranking disciplines are not races and do not have a map.
-        .filterNot { event -> event.discipline?.id == 10 }
-        .sortedBy { event -> event.date }
-    val numberedEvents = numberEvents(events)
+    val numberedEvents = loadNumberedEvents(userRegNum)
 
     generateEventGrid(numberedEvents, eventGridOutputPath)
     generateMapIndex(numberedEvents, mapIndexOutputPath)
     generateRegionIndex(numberedEvents, regionIndexOutputPath)
 }
 
-private fun generateEventGrid(numberedEvents: List<NumberedEvent>, outputPath: String)
-{
+private suspend fun loadNumberedEvents(userRegNum: String): List<NumberedEvent> {
+    println("Downloading events of user $userRegNum...")
+
+    val events = getUserEvents(userRegNum)
+        .filterNot { it.discipline?.id == CUPS_AND_RANKING_DISCIPLINE_ID }
+        .sortedBy { it.date }
+
+    return events.mapIndexed { index, event -> NumberedEvent(index + 1, event) }
+}
+
+private suspend fun getUserEvents(userRegNum: String): List<Event> {
+    val userId = oris.getUser(userRegNum)?.id
+        ?: throw RuntimeException("User with registration number $userRegNum not found")
+
+    val userEventEntries = oris.getUserEventEntries(userId)
+    val semaphore = Semaphore(MAX_CONCURRENT_STREAMS)
+
+    return coroutineScope {
+        userEventEntries
+            .map { userEventEntry ->
+                async(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        oris.getEvent(userEventEntry.eventId)
+                    }
+                }
+            }
+            .awaitAll()
+    }
+}
+
+private fun generateEventGrid(numberedEvents: List<NumberedEvent>, outputPath: String) {
     println("Generating event grid...")
-    val gridHtml = renderGrid(numberedEvents)
-    gridHtml.saveToFile(outputPath)
+
+    renderGrid(numberedEvents).saveToFile(outputPath)
+
     println("Event grid of ${numberedEvents.size} events has been generated to $outputPath")
 }
 
-private fun generateMapIndex(numberedEvents: List<NumberedEvent>, outputPath: String)
-{
+private fun generateMapIndex(numberedEvents: List<NumberedEvent>, outputPath: String) {
     println("Generating map index...")
 
     val mapIndex = buildMapIndex(numberedEvents)
-    val mapIndexHtml = renderMapIndex(mapIndex)
-    mapIndexHtml.saveToFile(outputPath)
+    renderMapIndex(mapIndex).saveToFile(outputPath)
 
     println("Map index of ${mapIndex.entries.size} maps has been generated to $outputPath")
 }
 
-private suspend fun generateRegionIndex(numberedEvents: List<NumberedEvent>, outputPath: String)
-{
+private suspend fun generateRegionIndex(numberedEvents: List<NumberedEvent>, outputPath: String) {
     println("Generating region index...")
 
     val events = numberedEvents.map { it.event }
-
     val addressedEvents = numberedEvents.map { numberedEvent ->
         AddressedEvent(numberedEvent, numberedEvent.event.getAddress(events))
     }
 
     val regionIndex = buildRegionIndex(addressedEvents, events)
-    val regionIndexHtml = renderRegionIndex(regionIndex)
-
-    File(outputPath).writeText(regionIndexHtml)
+    renderRegionIndex(regionIndex).saveToFile(outputPath)
 
     println("Region index of ${regionIndex.sections.size} regions has been generated to $outputPath")
 }
 
-private fun buildMapIndex(numberedEvents: List<NumberedEvent>): MapIndex
-{
-    val entries = numberedEvents
-        .groupBy { numberedEvent -> numberedEvent.event.map }
-        .map { (map, events) ->
-            MapIndexEntry(
-                map = map,
-                events = events.sortedBy { numberedEvent -> numberedEvent.number },
-            )
-        }
-        .sortedBy { entry -> entry.map.let { czechCollator.getCollationKey(it) } }
+private fun buildMapIndex(numberedEvents: List<NumberedEvent>): MapIndex =
+    MapIndex(
+        entries = numberedEvents
+            .groupBy { it.event.map }
+            .map { (map, events) ->
+                MapIndexEntry(
+                    map = map,
+                    events = events.sortedBy { it.number },
+                )
+            }
+            .sortedBy { it.map.czechCollationKey() },
+    )
 
-    return MapIndex(entries)
+private fun buildRegionIndex(addressedEvents: List<AddressedEvent>, events: List<Event>): RegionIndex =
+    RegionIndex(
+        sections = addressedEvents
+            .groupBy { it.address?.region }
+            .map { (region, eventsInRegion) ->
+                RegionSection(
+                    region = region,
+                    places = eventsInRegion
+                        .groupBy { it.numberedEvent.event.determinePlaceName(it.address, events) }
+                        .map { (place, eventsInPlace) ->
+                            RegionPlaceEntry(
+                                place = place,
+                                events = eventsInPlace
+                                    .map { it.numberedEvent }
+                                    .sortedBy { it.number },
+                            )
+                        }
+                        .sortedBy { it.place.czechCollationKey() },
+                )
+            }
+            .sortedBy { it.region.czechCollationKey() },
+    )
+
+private fun String?.czechCollationKey() = czechCollator.getCollationKey(orEmpty())
+
+private fun renderGrid(numberedEvents: List<NumberedEvent>): String {
+    val gridEvents = numberedEvents.map { numberedEvent ->
+        val event = numberedEvent.event
+        val qrCodeBase64 = Base64.encode(createEventQrCode(event))
+
+        GridEvent(
+            number = numberedEvent.number,
+            date = event.date?.format(dateFormat),
+            name = event.name,
+            place = event.place,
+            qrCodeUrl = "data:image/png;base64,$qrCodeBase64",
+            map = event.map,
+            eventUrl = numberedEvent.url,
+        )
+    }
+
+    return renderTemplate("grid.ftlh", mapOf("events" to gridEvents))
 }
 
-private fun buildRegionIndex(addressedEvents: List<AddressedEvent>, events: List<Event>): RegionIndex
-{
-    val sections = addressedEvents
-        .groupBy { addressedEvent -> addressedEvent.address?.region }
-        .map { (region, eventsInRegion) ->
-            val places = eventsInRegion
-                .groupBy { addressedEvent ->
-                    addressedEvent.numberedEvent.event.determinePlaceName(addressedEvent.address, events)
-                }
-                .map { (place, eventsInPlace) ->
-                    RegionPlaceEntry(
-                        place = place,
-                        events = eventsInPlace
-                            .map { addressedEvent -> addressedEvent.numberedEvent }
-                            .sortedBy { numberedEvent -> numberedEvent.number },
-                    )
-                }
-                .sortedBy { place -> place.place.let { czechCollator.getCollationKey(it) } }
+private fun renderMapIndex(mapIndex: MapIndex): String =
+    renderTemplate("map_index.ftlh", mapOf("mapIndex" to mapIndex))
 
-            RegionSection(
-                region = region,
-                places = places,
-            )
-        }
-        .sortedBy { section -> section.region.let { czechCollator.getCollationKey(it) } }
+private fun renderRegionIndex(regionIndex: RegionIndex): String =
+    renderTemplate("region_index.ftlh", mapOf("regionIndex" to regionIndex))
 
-    return RegionIndex(sections)
-}
+private fun renderTemplate(templateName: String, dataModel: Map<String, Any>): String =
+    StringWriter().use { writer ->
+        freemarkerConfig.getTemplate(templateName).process(dataModel, writer)
+        writer.toString()
+    }
 
-private fun String.saveToFile(path: String) = File(path).writeText(this)
+private fun createEventQrCode(event: Event): ByteArray =
+    QRCode.ofSquares()
+        .withInnerSpacing(0)
+        .build(event.eventPageUrl())
+        .renderToBytes()
 
 fun Event.eventPageUrl(): String = "$EVENT_PAGE_URL_PREFIX$id"
 
-private fun Event.getParent(events: List<Event>): Event? = events.find { it.id == parentId }
+private fun String.saveToFile(path: String) = File(path).writeText(this)
 
-private fun Event.getCoordinates(): Coordinates?
-{
-    val lat = gPSLat?.toFloatOrNull()
-    val lon = gPSLon?.toFloatOrNull()
+private suspend fun Event.getAddress(events: List<Event>): Address? {
+    val coordinates = getCoordinates()
 
-    if (lat == null || lat == 0f ||
-        lon == null || lon == 0f
-    )
-        return null
+    if (coordinates != null) {
+        return reverseGeocode(coordinates).resolveAddress()
+    }
+
+    val addressFromPlace = place?.let { geocode(it).resolveAddress() }
+
+    if (addressFromPlace != null) {
+        return addressFromPlace
+    }
+
+    return getParent(events)?.getAddress(events)
+}
+
+private fun Event.getCoordinates(): Coordinates? {
+    val lat = gPSLat?.toFloatOrNull()?.takeIf { it != 0f } ?: return null
+    val lon = gPSLon?.toFloatOrNull()?.takeIf { it != 0f } ?: return null
 
     return Coordinates(lat, lon)
 }
 
-private fun numberEvents(events: List<Event>): List<NumberedEvent>
-{
-    return events.mapIndexed { index, event -> NumberedEvent(index + 1, event) }
+private fun Event.getParent(events: List<Event>): Event? = events.find { it.id == parentId }
+
+private fun Event.determinePlaceName(address: Address?, events: List<Event>): String? {
+    val parent = getParent(events)
+
+    return place
+        ?: parent?.place
+        ?: address?.place
+        ?: parent?.determinePlaceName(address, events)
 }
 
-private fun Event.determinePlaceName(address: Address?, events: List<Event>): String?
-{
-    if (place != null)
-        return place
-
-    val parentEvent = getParent(events)
-
-    if (parentEvent?.place != null)
-        return parentEvent.place
-
-    if (address != null)
-        return address.place
-
-    if (parentEvent != null)
-        return parentEvent.determinePlaceName(address, events)
-
-    return null
-}
-
-private suspend fun reverseGeocode(coordinates: Coordinates): MapycomGeoResponse
-{
-    val response = mapycomHttpClient
+private suspend fun reverseGeocode(coordinates: Coordinates): MapycomGeoResponse =
+    mapycomHttpClient
         .get("https://api.mapy.com/v1/rgeocode") {
             parameter("lat", coordinates.lat)
             parameter("lon", coordinates.lon)
@@ -225,12 +278,8 @@ private suspend fun reverseGeocode(coordinates: Coordinates): MapycomGeoResponse
         }
         .body<MapycomGeoResponse>()
 
-    return response
-}
-
-private suspend fun reverseGeocode(place: String): MapycomGeoResponse
-{
-    val response = mapycomHttpClient
+private suspend fun geocode(place: String): MapycomGeoResponse =
+    mapycomHttpClient
         .get("https://api.mapy.com/v1/geocode") {
             parameter("query", place)
             parameter("limit", 1)
@@ -238,121 +287,20 @@ private suspend fun reverseGeocode(place: String): MapycomGeoResponse
         }
         .body<MapycomGeoResponse>()
 
-    return response
-}
-
-private suspend fun Event.getAddress(events: List<Event>): Address?
-{
-    val coordinates = getCoordinates()
-
-    if (coordinates != null)
-        return reverseGeocode(coordinates).resolveAddress()
-
-    if (place != null)
-    {
-        val address = reverseGeocode(place!!).resolveAddress()
-
-        if (address != null)
-            return address
-    }
-
-    val parent = getParent(events)
-
-    if (parent != null)
-        return parent.getAddress(events)
-
-    return null
-}
-
-private fun MapycomGeoResponse.resolveAddress(): Address?
-{
+private fun MapycomGeoResponse.resolveAddress(): Address? {
     val firstItem = items.firstOrNull() ?: return null
-    // okres
-    var region = firstItem.regionalStructure.find { it.type == "regional.region" }?.name ?: return null
+    val structure = firstItem.regionalStructure
 
-    if (region == "okres Hlavní město Praha")
-    {
+    val rawRegion = structure.find { it.type == "regional.region" }?.name ?: return null
+    val region = if (rawRegion == "okres Hlavní město Praha") {
         // Praha X
-       region = firstItem.regionalStructure.findLast { it.type == "regional.municipality_part" }?.name ?: return null
+        structure.findLast { it.type == "regional.municipality_part" }?.name ?: return null
+    } else {
+        rawRegion.removePrefix("okres ")
     }
-
-    region = region.removePrefix("okres ")
 
     // obec
-    val place = firstItem.regionalStructure.find { it.type == "regional.municipality" }?.name ?: return null
+    val place = structure.find { it.type == "regional.municipality" }?.name ?: return null
 
     return Address(region, place)
-}
-
-/** Maximum concurrent HTTP/2 streams to avoid "too many concurrent streams" errors. */
-const val MAX_CONCURRENT_STREAMS = 50
-
-private suspend fun getUserEvents(userRegNum: String): List<Event>
-{
-    val userId =
-        oris.getUser(userRegNum)?.id ?: throw RuntimeException("User with registration number $userRegNum not found")
-
-    val userEventEntries = oris.getUserEventEntries(userId)
-
-    val semaphore = Semaphore(MAX_CONCURRENT_STREAMS)
-
-    return coroutineScope {
-        userEventEntries.map { userEventEntry ->
-            async(Dispatchers.IO) {
-                semaphore.acquire()
-                try {
-                    oris.getEvent(userEventEntry.eventId)
-                } finally {
-                    semaphore.release()
-                }
-            }
-        }.awaitAll()
-    }
-}
-
-private fun createEventQrCode(event: Event): ByteArray
-{
-    return QRCode.ofSquares()
-        .withInnerSpacing(0)
-        .build(event.eventPageUrl())
-        .renderToBytes()
-}
-
-private fun renderRegionIndex(regionIndex: RegionIndex): String
-{
-    return renderTemplate("region_index.ftlh", mapOf("regionIndex" to regionIndex))
-}
-
-private fun renderMapIndex(mapIndex: MapIndex): String
-{
-    return renderTemplate("map_index.ftlh", mapOf("mapIndex" to mapIndex))
-}
-
-private fun renderGrid(numberedEvents: List<NumberedEvent>): String
-{
-    val gridEvents = numberedEvents.map { numberedEvent ->
-        val qrCode = createEventQrCode(numberedEvent.event)
-        val qrCodeBase64 = Base64.encode(qrCode)
-        GridEvent(
-            number = numberedEvent.number,
-            date = numberedEvent.event.date?.format(dateFormat),
-            name = numberedEvent.event.name,
-            place = numberedEvent.event.place,
-            qrCodeUrl = "data:image/png;base64,$qrCodeBase64",
-            map = numberedEvent.event.map,
-            eventUrl = numberedEvent.url,
-        )
-    }
-
-    return renderTemplate("grid.ftlh", mapOf("events" to gridEvents))
-}
-
-private fun renderTemplate(templateName: String, dataModel: Map<String, Any>): String
-{
-    val template = freemarkerConfig.getTemplate(templateName)
-    val writer = StringWriter()
-    template.process(dataModel, writer)
-    val result = writer.toString()
-    writer.close()
-    return result
 }
