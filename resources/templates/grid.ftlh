@@ -30,6 +30,8 @@
             grid-template-columns: 100px 1fr;
             grid-template-rows: repeat(4, min-content);
             grid-gap: 0;
+            text-decoration: none;
+            color: inherit;
         }
 
         .top { grid-area: 1 / 1 / 2 / 2; }
@@ -72,7 +74,7 @@
 <body>
 <div class="grid-container">
     <#list events as gridEvent>
-        <div class="cell-container">
+        <a class="cell-container" href="${gridEvent.eventUrl}" target="_blank">
             <div class="top">
                 <p class="number">${gridEvent.number}</p>
             </div>
@@ -88,7 +90,7 @@
                     <p>${gridEvent.place!"Neznámé místo"}</p>
                 </div>
             </div>
-        </div>
+        </a>
     </#list>
 </div>
 </body>

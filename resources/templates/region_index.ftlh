@@ -28,6 +28,12 @@
             font-size: 1.2em;
         }
 
+        a
+        {
+            text-decoration: none;
+            color: inherit;
+        }
+
         .entry
         {
             display: flex;
@@ -64,14 +70,15 @@
 </head>
 <body>
 <h1>Rejstřík podle oblasti</h1>
-<#list regionIndex?keys as section>
-    <h2>${section!"Neznámé"}</h2>
-    <#assign topics = regionIndex[section]>
-    <#list topics?keys as topic>
+<#list regionIndex.sections as section>
+    <h2>${section.region}</h2>
+    <#list section.places as place>
         <div class="entry">
-            <div class="topic">${topic!"Neznámé"}</div>
+            <div class="topic">${place.place}</div>
             <div class="pages">
-                ${topics[topic]?join(", ")}
+                <#list place.events as event>
+                    <a href="${event.url}" target="_blank">${event.number}</a><#sep>, </#sep>
+                </#list>
             </div>
         </div>
     </#list>

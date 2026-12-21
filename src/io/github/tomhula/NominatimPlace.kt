@@ -24,6 +24,8 @@ data class NominatimPlace(
         val city: String?,
         val city_district: String?,
         val municipality: String?,
+        val county: String?,
+        val district: String?,
         val town: String?,
         val village: String?,
         val state: String?,

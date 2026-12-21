@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Region Index</title>
+    <title>Map Index</title>
     <style>
         *
         {
@@ -21,6 +21,12 @@
         {
             margin-bottom: 10px;
             text-align: center;
+        }
+
+        a
+        {
+            text-decoration: none;
+            color: inherit;
         }
 
         .entry
@@ -59,11 +65,13 @@
 </head>
 <body>
 <h1>Rejstřík podle mapy</h1>
-<#list mapIndex?keys as map>
+<#list mapIndex.entries as entry>
     <div class="entry">
-        <div class="topic">${map}</div>
+        <div class="topic">${entry.map}</div>
         <div class="pages">
-            ${mapIndex[map]}
+            <#list entry.events as event>
+                <a href="${event.url}" target="_blank">${event.number}</a><#sep>, </#sep>
+            </#list>
         </div>
     </div>
 </#list>

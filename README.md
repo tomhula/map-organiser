@@ -41,6 +41,12 @@ The generated HTML file contains a grid with the following information for each 
 - Event name
 - Event location
 
+## Data sources and attribution
+
+This tool uses [Nominatim](https://nominatim.org/) for geocoding (reverse-geocoding event locations and searching for place names), which is powered by [OpenStreetMap](https://www.openstreetmap.org/) data.
+
+Map data © OpenStreetMap contributors. The data is available under the [Open Database License](https://opendatacommons.org/licenses/odbl/) and is retrieved from <https://www.openstreetmap.org/copyright>.
+
 ## License
 
 MIT License
