@@ -15,11 +15,13 @@ import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.http.HttpHeaders
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.format
 import kotlinx.datetime.format.Padding
@@ -294,6 +296,9 @@ private fun NominatimPlace.Address.determineRegion(): String?
     return pragueDistrict?.replace("obvod ", "")
 }
 
+/** Maximum concurrent HTTP/2 streams to avoid "too many concurrent streams" errors. */
+const val MAX_CONCURRENT_STREAMS = 50
+
 private suspend fun getUserEvents(userRegNum: String): List<Event>
 {
     val userId =
@@ -301,11 +306,19 @@ private suspend fun getUserEvents(userRegNum: String): List<Event>
 
     val userEventEntries = oris.getUserEventEntries(userId)
 
+    val semaphore = Semaphore(MAX_CONCURRENT_STREAMS)
+
     return coroutineScope {
-        val eventsDeferred = userEventEntries.map { userEventEntry ->
-            async { oris.getEvent(userEventEntry.eventId) }
-        }
-        eventsDeferred.awaitAll()
+        userEventEntries.map { userEventEntry ->
+            async(Dispatchers.IO) {
+                semaphore.acquire()
+                try {
+                    oris.getEvent(userEventEntry.eventId)
+                } finally {
+                    semaphore.release()
+                }
+            }
+        }.awaitAll()
     }
 }
 
