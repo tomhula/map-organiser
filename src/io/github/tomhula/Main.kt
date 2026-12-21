@@ -146,10 +146,10 @@ private suspend fun generateRegionIndex(numberedEvents: List<NumberedEvent>, out
 
     val events = numberedEvents.map { it.event }
     val addressedEvents = numberedEvents.map { numberedEvent ->
-        AddressedEvent(numberedEvent, numberedEvent.event.getAddress(events))
+        AddressedEvent(numberedEvent, numberedEvent.event.resolveAddress(events))
     }
 
-    val regionIndex = buildRegionIndex(addressedEvents, events)
+    val regionIndex = buildRegionIndex(addressedEvents)
     renderRegionIndex(regionIndex).saveToFile(outputPath)
 
     println("Region index of ${regionIndex.sections.size} regions has been generated to $outputPath")
@@ -168,7 +168,7 @@ private fun buildMapIndex(numberedEvents: List<NumberedEvent>): MapIndex =
             .sortedBy { it.map.czechCollationKey() },
     )
 
-private fun buildRegionIndex(addressedEvents: List<AddressedEvent>, events: List<Event>): RegionIndex =
+private fun buildRegionIndex(addressedEvents: List<AddressedEvent>): RegionIndex =
     RegionIndex(
         sections = addressedEvents
             .groupBy { it.address?.region }
@@ -176,7 +176,7 @@ private fun buildRegionIndex(addressedEvents: List<AddressedEvent>, events: List
                 RegionSection(
                     region = region,
                     places = eventsInRegion
-                        .groupBy { it.numberedEvent.event.determinePlaceName(it.address, events) }
+                        .groupBy { it.address?.place }
                         .map { (place, eventsInPlace) ->
                             RegionPlaceEntry(
                                 place = place,
@@ -234,20 +234,34 @@ fun Event.eventPageUrl(): String = "$EVENT_PAGE_URL_PREFIX$id"
 
 private fun String.saveToFile(path: String) = File(path).writeText(this)
 
-private suspend fun Event.getAddress(events: List<Event>): Address? {
-    val coordinates = getCoordinates()
+// --- Address resolution ---
 
-    if (coordinates != null) {
-        return reverseGeocode(coordinates).resolveAddress()
+private suspend fun Event.resolveAddress(events: List<Event>): Address? {
+    val parent = getParent(events)
+    val reverseGeocodeCache = mutableMapOf<Coordinates, MapycomGeoResponse>()
+
+    suspend fun reverseGeocode(event: Event): MapycomGeoResponse? {
+        val coordinates = event.getCoordinates() ?: return null
+        return reverseGeocodeCache[coordinates]
+            ?: reverseGeocode(coordinates).also { reverseGeocodeCache[coordinates] = it }
     }
 
-    val addressFromPlace = place?.let { geocode(it).resolveAddress() }
+    // Region: own coordinates -> parent coordinates -> own place -> parent place.
+    val region = reverseGeocode(this)?.resolveRegion()
+        ?: parent?.let { reverseGeocode(it) }?.resolveRegion()
+        ?: place?.let { geocode(it).resolveRegion() }
+        ?: parent?.place?.let { geocode(it).resolveRegion() }
 
-    if (addressFromPlace != null) {
-        return addressFromPlace
+    // Place: own place -> own coordinates -> parent coordinates.
+    val resolvedPlace = place
+        ?: reverseGeocode(this)?.resolvePlace()
+        ?: parent?.let { reverseGeocode(it) }?.resolvePlace()
+
+    return if (region != null || resolvedPlace != null) {
+        Address(region, resolvedPlace)
+    } else {
+        null
     }
-
-    return getParent(events)?.getAddress(events)
 }
 
 private fun Event.getCoordinates(): Coordinates? {
@@ -258,15 +272,6 @@ private fun Event.getCoordinates(): Coordinates? {
 }
 
 private fun Event.getParent(events: List<Event>): Event? = events.find { it.id == parentId }
-
-private fun Event.determinePlaceName(address: Address?, events: List<Event>): String? {
-    val parent = getParent(events)
-
-    return place
-        ?: parent?.place
-        ?: address?.place
-        ?: parent?.determinePlaceName(address, events)
-}
 
 private suspend fun reverseGeocode(coordinates: Coordinates): MapycomGeoResponse =
     mapycomHttpClient
@@ -287,20 +292,20 @@ private suspend fun geocode(place: String): MapycomGeoResponse =
         }
         .body<MapycomGeoResponse>()
 
-private fun MapycomGeoResponse.resolveAddress(): Address? {
-    val firstItem = items.firstOrNull() ?: return null
-    val structure = firstItem.regionalStructure
-
+private fun MapycomGeoResponse.resolveRegion(): String? {
+    val structure = items.firstOrNull()?.regionalStructure ?: return null
     val rawRegion = structure.find { it.type == "regional.region" }?.name ?: return null
-    val region = if (rawRegion == "okres Hlavní město Praha") {
+
+    return if (rawRegion == "okres Hlavní město Praha") {
         // Praha X
-        structure.findLast { it.type == "regional.municipality_part" }?.name ?: return null
+        structure.findLast { it.type == "regional.municipality_part" }?.name
     } else {
         rawRegion.removePrefix("okres ")
     }
-
-    // obec
-    val place = structure.find { it.type == "regional.municipality" }?.name ?: return null
-
-    return Address(region, place)
 }
+
+private fun MapycomGeoResponse.resolvePlace(): String? =
+    items.firstOrNull()
+        ?.regionalStructure
+        ?.find { it.type == "regional.municipality" }
+        ?.name

@@ -10,13 +10,13 @@ data class NumberedEvent(
     val url: String get() = event.eventPageUrl()
 }
 
-/** An event together with the address resolved from Nominatim. */
+/** An event together with the address resolved from Mapy.com. */
 data class AddressedEvent(
     val numberedEvent: NumberedEvent,
     val address: Address?,
 )
 
 data class Address(
-    val region: String,
-    val place: String
+    val region: String?,
+    val place: String?,
 )
