@@ -48,7 +48,7 @@ val freemarkerConfig = Configuration(Configuration.VERSION_2_3_34).apply {
     wrapUncheckedExceptions = true
 }
 val dateFormat = LocalDate.Format { 
-    dayOfMonth(Padding.NONE)
+    day(Padding.NONE)
     char('.')
     monthNumber(Padding.NONE)
     char('.')
