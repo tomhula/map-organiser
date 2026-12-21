@@ -4,21 +4,18 @@ description: |
   A tool for orienteering athletes to generate an HTML grid of their events
   from the ORIS system (Czech Orienteering Federation Information System).
 
-layout: maven-like
-
-# Use the version catalog at gradle/libs.versions.toml for shared dependency versions
 dependencies:
-  - org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2
-  - org.jetbrains.kotlinx:kotlinx-datetime:0.9.0
+  - $libs.kotlinx.coroutines.core
+  - $libs.kotlinx.datetime
   - $kotlin.serialization.json
-  - io.github.g0dkar:qrcode-kotlin:4.4.1
-  - com.google.code.gson:gson:2.13.1
-  - org.freemarker:freemarker:2.3.34
-  - io.ktor:ktor-client-core:3.2.5
-  - io.ktor:ktor-client-java:3.2.5
-  - io.ktor:ktor-client-content-negotiation:3.2.5
-  - io.ktor:ktor-serialization-kotlinx-json:3.2.5
-  - io.github.tomhula:orisclient-jvm:0.0.1
+  - $libs.qrcode.kotlin
+  - $libs.gson
+  - $libs.freemarker
+  - $libs.ktor.client.core
+  - $libs.ktor.client.java
+  - $libs.ktor.client.content.negotiation
+  - $libs.ktor.serialization.kotlinx.json
+  - $libs.orisclient.jvm
 
 test-dependencies:
   - $kotlin.test

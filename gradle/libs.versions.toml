@@ -1,32 +1,20 @@
 [versions]
-# Plugins
-kotlin = "2.3.0"
-maven-publish = "0.36.0"
-androidGradlePlugin = "9.0.0"
-
-# Libraries
-kotlinx-coroutines = "1.10.2"
-kotlinx-serialization = "1.10.0"
-kotlinx-datetime = "0.7.1"
-ksoup = "0.2.5"
-ktor = "3.3.3"
+kotlinx-coroutines = "1.11.0"
+kotlinx-datetime = "0.9.0"
+ktor = "3.6.3"
+qrcode-kotlin = "4.5.0"
+gson = "2.15.0"
+freemarker = "2.3.35"
+orisclient = "0.0.1"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
-kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "kotlinx-serialization" }
 kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "kotlinx-datetime" }
-ksoup = { module = "com.fleeksoft.ksoup:ksoup", version.ref = "ksoup" }
+qrcode-kotlin = { module = "io.github.g0dkar:qrcode-kotlin", version.ref = "qrcode-kotlin" }
+gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
+freemarker = { module = "org.freemarker:freemarker", version.ref = "freemarker" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
-ktor-client-encoding = { module = "io.ktor:ktor-client-encoding", version.ref = "ktor" }
-ktor-client-engine-java = { module = "io.ktor:ktor-client-java", version.ref = "ktor" }
-ktor-client-engine-curl = { module = "io.ktor:ktor-client-curl", version.ref = "ktor" }
-ktor-client-engine-js = { module = "io.ktor:ktor-client-js", version.ref = "ktor" }
-ktor-client-engine-android = { module = "io.ktor:ktor-client-android", version.ref = "ktor" }
-
-[plugins]
-kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
-android-kotlin-multiplatform-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "androidGradlePlugin" }
-plugin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
-maven-publish = { id = "com.vanniktech.maven.publish", version.ref = "maven-publish" }
-
-[bundles]
+ktor-client-java = { module = "io.ktor:ktor-client-java", version.ref = "ktor" }
+ktor-client-content-negotiation = { module = "io.ktor:ktor-client-content-negotiation", version.ref = "ktor" }
+ktor-serialization-kotlinx-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktor" }
+orisclient-jvm = { module = "io.github.tomhula:orisclient-jvm", version.ref = "orisclient" }
