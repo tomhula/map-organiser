@@ -82,6 +82,8 @@ private val mapycomHttpClient = HttpClient(Java) {
 private val czechCollator: Collator = Collator.getInstance(Locale.of("cs", "CZ"))
 
 fun main(args: Array<String>) = runBlocking {
+    println("Geocoding by Mapy.com — Map data © Seznam.cz a.s. and others (https://api.mapy.com/copyright)")
+
     val userRegNum = args.getOrNull(0) ?: throw RuntimeException("User registration number must be provided")
     val eventGridOutputPath = args.getOrNull(1) ?: "event_grid.html"
     val regionIndexOutputPath = args.getOrNull(2) ?: "region_index.html"
